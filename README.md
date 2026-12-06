@@ -55,18 +55,6 @@ on the Model comparison page and as an extra column in the difference table.
    pickled models only load reliably with the same version.
 3. Push to GitHub → share.streamlit.io → *New app* → pick the repo, main file `app.py`.
 
-## Differences from the notebook (worth mentioning in the report)
-
-* **Ranking bug fixed.** In the notebook, `gini_ranking` was built from `importance_df` — the
-  permutation table for *all* models stacked together — so each feature appeared several times, the
-  column was not actually Gini, and the Spearman correlations were computed on duplicated rows.
-  `hf_core.ranking_table` ranks the 11 features once per method.
-* **Gini values fixed.** The notebook stored `fitted_model.feature_importances_` (the whole array)
-  for every feature instead of element `[i]`.
-* Each split now fits a fresh `clone()` of the model (same results, cleaner).
-* Out-of-fold (5-fold) predictions are used to place a new patient within the cohort, since
-  in-sample random-forest probabilities are overfit.
-
 ## Paper reporting note
 
 In the paper's two-feature results table the **F1 score and accuracy columns appear swapped**
