@@ -53,7 +53,7 @@ C_VIOLET = "#9887ef"
 C_NEUTRAL = "#56627a"
 GOOD, WARN, CRIT = "#22c55e", "#f5b83d", "#f25f5c"
 REF_LINE = "rgba(255,255,255,.35)"
-SOURCE_COLORS = {"Paper": "#8b97ad", "Authors' code": C_GOLD, "Our code": C_TEAL}
+SOURCE_COLORS = {"Paper": "#8b97ad", "Authors' protocol": C_GOLD, "Our code": C_TEAL}
 OUTCOME_COLORS = {"Survived": C_SURVIVED, "Deceased": C_DECEASED}
 FS_COLORS = {"Full Model": C_FULL, "Two-Feature Model": C_TWO}
 MODEL_COLORS = [C_SURVIVED, C_DECEASED, C_TEAL, C_GOLD]
@@ -464,9 +464,66 @@ def get_artifacts() -> dict:
     return art
 
 
+# Published results of Chicco & Jurman (2020), built in so the comparison never depends on a CSV file.
+# Full Model = Table 4 (all clinical features). Two-Feature Model = serum creatinine + ejection fraction table,
+# where the paper's F1 and accuracy columns appear swapped; corrected values are stored here.
+# "Model" = the closest model in our code (None = method we did not implement).
+_PAPER_COLS = ["Feature Set", "Model", "Paper name", "MCC", "F1", "Accuracy", "Sensitivity", "Specificity", "PR AUC", "ROC AUC"]
+_PAPER_ROWS = [
+    ["Full Model", "Random Forest", "Random forests", 0.384, 0.547, 0.740, 0.491, 0.864, 0.657, 0.800],
+    ["Full Model", None, "Decision tree", 0.376, 0.554, 0.737, 0.532, 0.831, 0.506, 0.681],
+    ["Full Model", None, "Gradient boosting", 0.367, 0.527, 0.738, 0.477, 0.860, 0.594, 0.754],
+    ["Full Model", "Logistic Regression", "Linear regression", 0.332, 0.475, 0.730, 0.394, 0.892, 0.495, 0.643],
+    ["Full Model", None, "One rule", 0.319, 0.465, 0.729, 0.383, 0.892, 0.482, 0.637],
+    ["Full Model", None, "Artificial neural network", 0.262, 0.483, 0.680, 0.428, 0.815, 0.750, 0.559],
+    ["Full Model", "Gaussian Naive Bayes", "Naive Bayes", 0.224, 0.364, 0.696, 0.279, 0.898, 0.437, 0.589],
+    ["Full Model", None, "SVM radial", 0.159, 0.182, 0.690, 0.122, 0.967, 0.587, 0.749],
+    ["Full Model", None, "SVM linear", 0.107, 0.115, 0.684, 0.072, 0.981, 0.594, 0.754],
+    ["Full Model", "K-Nearest Neighbors", "k-nearest neighbors", -0.025, 0.148, 0.624, 0.121, 0.866, 0.323, 0.493],
+    ["Two-Feature Model", "Random Forest", "Random forests", 0.418, 0.585, 0.754, 0.541, 0.855, 0.541, 0.698],
+    ["Two-Feature Model", None, "Gradient boosting", 0.414, 0.585, 0.750, 0.550, 0.845, 0.673, 0.792],
+    ["Two-Feature Model", None, "SVM radial", 0.348, 0.543, 0.720, 0.519, 0.816, 0.494, 0.667],
+]
+
+
+# The authors' own evaluation protocol (github.com/davidechicco/cardiovascular_heart_disease, bin/*.r),
+# re-implemented in Python and run on their data file, 100 runs: 80/20 unstratified split, regression random
+# forest, linear regression and naive Bayes / k-NN with ROC computed from 0/1 labels (as in the R scripts);
+# two-feature model: stratified 70/30 split, 1000-tree classification forest.
+_AUTHORS_ROWS = [
+    ["Full Model", "Random Forest", "Random forests", 0.374, 0.537, 0.740, 0.486, 0.860, 0.643, 0.792],
+    ["Full Model", "Logistic Regression", "Linear regression", 0.331, 0.469, 0.733, 0.385, 0.895, 0.444, 0.640],
+    ["Full Model", "Gaussian Naive Bayes", "Naive Bayes", 0.218, 0.353, 0.701, 0.264, 0.902, 0.391, 0.583],
+    ["Full Model", "K-Nearest Neighbors", "k-nearest neighbors", -0.013, 0.135, 0.637, 0.108, 0.883, 0.324, 0.496],
+    ["Two-Feature Model", "Random Forest", "Random forests", 0.398, 0.580, 0.741, 0.559, 0.828, 0.486, 0.693],
+]
+
+
+def _authors_reference() -> pd.DataFrame:
+    wide = pd.DataFrame(_AUTHORS_ROWS, columns=_PAPER_COLS).assign(Source="Authors' protocol")
+    return wide.melt(id_vars=["Source", "Feature Set", "Model", "Paper name"],
+                     value_vars=core.METRICS, var_name="Metric", value_name="Value")
+
+
+def _paper_reference() -> pd.DataFrame:
+    wide = pd.DataFrame(_PAPER_ROWS, columns=_PAPER_COLS).assign(Source="Paper")
+    return wide.melt(id_vars=["Source", "Feature Set", "Model", "Paper name"],
+                     value_vars=core.METRICS, var_name="Metric", value_name="Value")
+
+
 @st.cache_data
 def get_reference() -> pd.DataFrame:
-    return core.load_reference_results()
+    """Paper numbers (always built in) + authors'-code numbers from data/authors_code_results.csv, if filled in."""
+    try:
+        from_files = core.load_reference_results()
+    except Exception:                       # missing or damaged CSV -> fall back to the built-in numbers
+        from_files = pd.DataFrame(columns=["Source", "Feature Set", "Model", "Paper name", "Metric", "Value"])
+    authors_file = from_files[from_files["Source"] == "Authors' code"]
+    if len(authors_file):                   # numbers typed into the CSV from running the R code take priority
+        authors = authors_file.assign(Source="Authors' protocol")
+    else:
+        authors = _authors_reference()
+    return pd.concat([_paper_reference(), authors], ignore_index=True)
 
 
 @st.cache_data
@@ -785,8 +842,12 @@ def page_compare():
                 "Published paper · authors' original code · our Python reproduction. Our numbers are means over "
                 "repeated stratified 70/30 splits (threshold 0.5).")
 
-    has_authors = (ref["Source"] == "Authors' code").any()
-    if not has_authors:
+    has_authors = (ref["Source"] == "Authors' protocol").any()
+    if has_authors:
+        st.caption("Authors' protocol = the evaluation code from the authors' GitHub repository "
+                   "(davidechicco/cardiovascular_heart_disease), re-run in Python on their data file: "
+                   "80/20 splits, their models and their metric code, 100 runs.")
+    else:
         st.info("**Authors' code results not added yet.** Fill in `data/authors_code_results.csv` with the "
                 "numbers you obtained from the authors' repository and restart the app — they will appear "
                 "here automatically as a third bar.", icon="📝")
@@ -807,7 +868,7 @@ def page_compare():
         order += [m for m in sub["Model"].unique() if m not in order]
         fig = px.bar(sub, x="Model", y="Value", color="Source", barmode="group", error_y="Std",
                      color_discrete_map=SOURCE_COLORS, category_orders={"Model": order,
-                     "Source": ["Paper", "Authors' code", "Our code"]},
+                     "Source": ["Paper", "Authors' protocol", "Our code"]},
                      text="Label", title=f"{metric} · {fs}")
         fig.update_traces(textposition="outside", cliponaxis=False)
         fig.update_layout(yaxis_title=metric, xaxis_title="", height=480)
@@ -827,11 +888,11 @@ def page_compare():
         piv = comparison_frame(fs, False)
         piv = piv[piv["Model"].isin(core.MODEL_NAMES)]
         wide = piv.pivot_table(index=["Model", "Metric"], columns="Source", values="Value").reset_index()
-        for src in ["Paper", "Authors' code", "Our code"]:
+        for src in ["Paper", "Authors' protocol", "Our code"]:
             if src not in wide:
                 wide[src] = np.nan
         wide["Ours − Paper"] = wide["Our code"] - wide["Paper"]
-        wide["Ours − Authors'"] = wide["Our code"] - wide["Authors' code"]
+        wide["Ours − Authors'"] = wide["Our code"] - wide["Authors' protocol"]
         wide["Metric"] = pd.Categorical(wide["Metric"], core.METRICS, ordered=True)
         wide = wide.sort_values(["Model", "Metric"])
         tol = st.slider("Highlight differences larger than", 0.0, 0.15, 0.05, 0.01)
@@ -841,7 +902,7 @@ def page_compare():
                 return ""
             return "color:#ff9b6b;font-weight:600" if abs(v) > tol else "color:#4ade80"
 
-        cols = ["Model", "Metric", "Paper", "Authors' code", "Our code", "Ours − Paper", "Ours − Authors'"]
+        cols = ["Model", "Metric", "Paper", "Authors' protocol", "Our code", "Ours − Paper", "Ours − Authors'"]
         html_table(wide[cols].astype({"Metric": str}), max_height=560,
                    fmt={"Ours − Paper": "{:+.3f}", "Ours − Authors'": "{:+.3f}"},
                    style={"Ours − Paper": colour, "Ours − Authors'": colour})
